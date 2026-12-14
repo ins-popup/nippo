@@ -776,7 +776,7 @@ function hinListHtml(){
 function variantsHtml(){
   var C=calc(),g=hinGroups().filter(function(x){return x.hin===S.form.hin})[0];
   if(!g)return'<div class="muted" style="font-size:13.5px">上の一覧から商品を選ぶと、カラーとサイズが表示されます。</div>';
-  var cols={},co=[];g.items.forEach(function(i){if(!cols[i.color]){cols[i.color]=[];co.push(i.color)}cols[i.color].push(i)});
+  var cols={},co=[];skuSort(g.items).forEach(function(i){if(!cols[i.color]){cols[i.color]=[];co.push(i.color)}cols[i.color].push(i)});
   return co.map(function(c){
     return'<div class="colorrow"><div class="cn">'+esc(c)+'</div><div class="chips">'+cols[c].map(function(i){var n=C.st[i.id].stock;
       return'<button class="chip'+(n<=0?' zero':'')+(n<0?' neg':'')+'" data-act="sku" data-v="'+i.id+'" aria-pressed="'+(S.form.sku===i.id)+'"><b>'+esc(i.size)+'</b><i>残 '+n+'</i></button>'}).join("")+'</div></div>'}).join("");
@@ -1450,6 +1450,9 @@ function vLog(){
 }
 
 /* ---- 在庫 ---- */
+function sizeRank(z){var u=String(z==null?"":z).trim().toUpperCase(),m={XXS:1,XS:2,S:3,M:4,L:5,XL:6,XXL:7,"2XL":7,XXXL:8,"3XL":8,F:20,FREE:20,"ONE SIZE":20,OS:20};if(m[u]!=null)return m[u];var n=parseFloat(u);return isNaN(n)?999:100+n}
+function skuSort(list){var hi={},ci={};list.forEach(function(s,i){if(hi[s.hin]==null)hi[s.hin]=i;var k=s.hin+"\u0001"+s.color;if(ci[k]==null)ci[k]=i});
+  return list.map(function(s,i){return{s:s,i:i}}).sort(function(a,b){var A=a.s,B=b.s;return(hi[A.hin]-hi[B.hin])||(ci[A.hin+"\u0001"+A.color]-ci[B.hin+"\u0001"+B.color])||(sizeRank(A.size)-sizeRank(B.size))||(a.i-b.i)}).map(function(x){return x.s})}
 function vStock(){
   var C=calc(),sk=getSkus(),can=writable(),cn=getCounts(),q=S.q.trim().toLowerCase();
   var tot={base:0,net:0,moves:0,stock:0,hold:0,retailStock:0,saleStock:0};
@@ -1463,7 +1466,7 @@ function vStock(){
    '<div class="grid" style="gap:10px"><label class="f"><input type="search" id="q" placeholder="品番・商品名・カラーで絞り込み" value="'+esc(S.q)+'" autocomplete="off"></label>'+
    '<div class="filters">'+fl.map(function(f){return'<button data-act="sf" data-v="'+f[0]+'" aria-pressed="'+(S.stockFilter===f[0])+'">'+f[1]+'</button>'}).join("")+'</div>'+
    (can?'<div class="muted" style="font-size:12.5px">「実数」は棚卸で数えた点数です。入れると '+mdw(S.date)+' 時点の理論在庫と比べてズレを出します（任意）。日付は売上画面の日付と共通です。</div>':'')+'</div></div>';
-  var rows=sk.filter(function(s){
+  var rows=skuSort(sk).filter(function(s){
     var x=C.st[s.id],c=cn[s.id];
     if(q&&(s.hin+" "+s.name+" "+s.color+" "+s.size).toLowerCase().indexOf(q)<0)return false;
     if(S.stockFilter==="low")return x.stock>=1&&x.stock<=2;
@@ -1765,7 +1768,7 @@ function gateHtml(){
   return h+'</div></div>';
 }
 /* 新しい版の確認：ブラウザが古いページを覚えていても、新しい版が出たら「最新にする」を出す（5分ごと・画面に戻ったとき） */
-var APP_VER="2026-11-26p";
+var APP_VER="2026-12-14p";
 function checkUpdate(){
   if(location.protocol==="file:")return;
   fetch(location.pathname.replace(/[^\/]*$/,"")+"index.html?v="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(t){var m=/var APP_VER="([^"]+)"/.exec(t);if(m&&m[1]!==APP_VER){var u=$("upd");if(u)u.hidden=false}}).catch(function(){});
