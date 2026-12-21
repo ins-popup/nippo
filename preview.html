@@ -923,7 +923,9 @@ function supCalcRaw(it,ev,days,start,zm){
   var gap=null;if(last){var prev=null;ev.forEach(function(e){if(e.kind==="count"&&e!==last)prev=e});var pb=prev?+prev.n:(+it.init||0),pf=prev?prev.date:addDays(start,-1),pa=prev?(prev.at||0):0,a2=0,u2=0;
     ev.forEach(function(e){if(e.kind==="add"&&(e.date>pf||(e.date===pf&&(e.at||0)>pa))&&(e.date<last.date||(e.date===last.date&&(e.at||0)<(last.at||0))))a2+=+e.n||0});
     ks.forEach(function(d){if(d>pf&&d<=last.date)u2+=U(d)});if(prev||+it.init>0)gap=+last.n-Math.round(pb+a2-u2)}
-  return{est:est,last:last,avg:avg,left:avg>0?Math.floor(Math.max(0,est)/avg):null,lv:lv,gap:gap,ev:ev};
+  var unk=!last&&!(+it.init)&&!add; /* まだ一度も数えていない・補充もない品目は、残数を出さない */
+  if(unk)lv="ok";
+  return{est:est,last:last,avg:avg,left:avg>0&&!unk?Math.floor(Math.max(0,est)/avg):null,lv:lv,gap:gap,ev:ev,unk:unk};
 }
 function supCalc(it){return supCalcRaw(it,supEvs(it.id),getDays(),S.cfg.start,supSz(it)?szUseCur():null)}
 /* 全イベントの備品（管理者用）：IDの先頭「ev~ID~」でイベントを分ける。付いていないものは最初のイベント（t8） */
@@ -946,7 +948,7 @@ function supAllCard(){
   var all=supAllEvents();
   var h='<details class="card" id="supall"'+(S.supAllOpen?' open':'')+'><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="font-size:16px">全店舗の備品</b><span class="muted" style="font-size:13px">すべてのイベントの残数（目安）をまとめて見ます</span></summary><div style="margin-top:10px">';
   if(!all.length)h+='<div class="muted" style="font-size:13px">備品の品目が登録されたイベントはまだありません。</div>';
-  else h+='<div class="tablewrap"><table><thead><tr><th>店舗・品目</th><th>残数（目安）</th><th>状態</th><th>あと何日分</th><th>通知ライン</th><th>最後に数えた日</th></tr></thead><tbody>'+all.map(function(g){return'<tr class="grp"><td colspan="6">'+esc(g.name)+'</td></tr>'+g.rows.map(function(r){var c=r.c,u=esc(r.it.unit||"");return'<tr><td>'+esc(r.it.name)+'</td><td class="num"><b>'+c.est+'</b>'+u+'</td><td>'+(c.lv==="red"?'<span class="pill bad">要発注</span>':c.lv==="yel"?'<span class="pill warn">少なめ</span>':'<span class="pill ok">十分</span>')+'</td><td class="num">'+(c.left!=null?'約'+c.left+'日':'—')+'</td><td class="num">'+esc(r.it.alert||0)+u+'</td><td class="num">'+(c.last?md(c.last.date):'—')+'</td></tr>'}).join("")}).join("")+'</tbody></table></div>';
+  else h+='<div class="tablewrap"><table><thead><tr><th>店舗・品目</th><th>残数（目安）</th><th>状態</th><th>あと何日分</th><th>通知ライン</th><th>最後に数えた日</th></tr></thead><tbody>'+all.map(function(g){return'<tr class="grp"><td colspan="6">'+esc(g.name)+'</td></tr>'+g.rows.map(function(r){var c=r.c,u=esc(r.it.unit||"");return'<tr><td>'+esc(r.it.name)+'</td><td class="num">'+(c.unk?'—':'<b>'+c.est+'</b>'+u)+'</td><td>'+(c.lv==="red"?'<span class="pill bad">要発注</span>':c.lv==="yel"?'<span class="pill warn">少なめ</span>':'<span class="pill ok">十分</span>')+'</td><td class="num">'+(c.left!=null?'約'+c.left+'日':'—')+'</td><td class="num">'+esc(r.it.alert||0)+u+'</td><td class="num">'+(c.last?md(c.last.date):'—')+'</td></tr>'}).join("")}).join("")+'</tbody></table></div>';
   var nt=supNotifyCfg();
   h+='<div style="margin-top:14px"><div style="font-size:13.5px;font-weight:700;margin-bottom:6px">発注担当への通知メール</div>'+
    '<label class="f"><span>送り先のメールアドレス（複数のときは「,」で区切る）</span><input type="text" id="supnto" value="'+esc(nt.to||"")+'" placeholder="例：order@ins.fm" autocomplete="off"></label>'+
@@ -976,7 +978,7 @@ function supCard(){
   h+='<div class="supsum">'+(nRed?'<span class="pill bad">要発注 '+nRed+'</span>':'')+(nYel?'<span class="pill warn">少なめ '+nYel+'</span>':'')+(!nRed&&!nYel?'<span class="pill ok">発注が必要な備品はありません</span>':'')+'<span>最後に数えた日 '+(lastD?md(lastD):'まだ数えていません')+'</span></div>';
   if(S.supBulk){
     h+='<div class="supbk"><div class="muted" style="font-size:13px;line-height:1.7;margin-bottom:6px">数えた品目だけ、残数を入れてください（空欄の品目はそのまま）。'+esc(mdw(S.date))+'の記録になります。</div>';
-    h+=it.map(function(x){var c=cs[x.id];return'<label class="supbr"><span class="n"><b>'+esc(x.name)+'</b><small>目安 '+c.est+esc(x.unit||"")+'</small></span><span class="i"><input type="number" inputmode="numeric" min="0" data-supb="'+x.id+'" value="'+esc((S.supBD||{})[x.id]||"")+'" placeholder=""><small>'+esc(x.unit||"")+'</small></span></label>'}).join("");
+    h+=it.map(function(x){var c=cs[x.id];return'<label class="supbr"><span class="n"><b>'+esc(x.name)+'</b><small>'+(c.unk?'まだ数えていません':'目安 '+c.est+esc(x.unit||""))+'</small></span><span class="i"><input type="number" inputmode="numeric" min="0" data-supb="'+x.id+'" value="'+esc((S.supBD||{})[x.id]||"")+'" placeholder=""><small>'+esc(x.unit||"")+'</small></span></label>'}).join("");
     h+='<div class="row" style="margin-top:12px"><button class="btn primary" data-act="supbsave">入れた分を保存</button><button class="btn" data-act="supbx">やめる</button></div></div>';
     return h+'</div>';
   }
@@ -984,7 +986,7 @@ function supCard(){
     h+='<div class="supsub"><b>自動で減る備品</b><span>客数・ラッピング件数から計算</span></div><div class="supl">';
     auto.forEach(function(x){var c=cs[x.id],ed=S.supEdit&&S.supEdit.id===x.id?S.supEdit:null;
       h+='<div class="si '+c.lv+'"><div class="sh"><div class="sn"><b>'+esc(x.name)+'</b><span>'+esc(supModeTxt(x))+(!supSz(x)&&(x.mode==="cust"||x.mode==="wrap")&&+x.per!==1?'（1件 '+esc(x.per)+esc(x.unit||"")+'）':'')+'</span></div>'+
-        '<div class="sv"><b class="num">'+c.est+'</b><small>'+esc(x.unit||"")+'</small></div></div>'+
+        '<div class="sv">'+(c.unk?'<b class="num muted">—</b><small>数えて入れてください</small>':'<b class="num">'+c.est+'</b><small>'+esc(x.unit||"")+'</small>')+'</div></div>'+
         '<div class="sm">'+supPill(x,c)+(c.left!=null?'<span>あと約 '+c.left+' 日分</span>':'')+(+x.alert>0?'<span>通知ライン '+esc(x.alert)+esc(x.unit||"")+'</span>':'')+
         '<span>'+(c.last?'最後に数えた日 '+md(c.last.date)+'（'+c.last.n+esc(x.unit||"")+(c.gap?'・差 '+(c.gap>0?'+':'')+c.gap:'')+'）':'まだ数えていません')+'</span></div>';
       if(can)h+=ed?supEditForm(x,c,ed):'<div class="sb"><button class="btn small" data-act="supadd" data-v="'+x.id+'">＋ 補充が届いた</button><button class="btn small" data-act="supcnt" data-v="'+x.id+'">数えた残数を入れる</button></div>';
