@@ -893,27 +893,38 @@ function vHelp(){
   return h;
 }
 /* ============ 備品（ショッパー・ラッピング） ============ */
-var SUP_MODE={cust:"会計1件（客数）ごとに減る",wrap:"ラッピング1件ごとに減る",none:"自動では減らさない（数えたときだけ）"};
+var SUP_MODE={cust:"会計1件（客数）ごとに減る",item:"売れた点数ごとに減る（ショッパーのサイズ別）",wrap:"ラッピング1件ごとに減る",none:"自動では減らさない（数えたときだけ）"};
+var SHOP_SZ={L:"大",M:"中",S:"小"};
+/* ショッパーのサイズ分け：アウター・ジャケット＝大、パンツ・トップス＝中、小物＝小（商品名から判定） */
+function shopSz(s){var u=String((s&&s.name)||"").toUpperCase();if(/STORM HOODIE|ALPHA HOOD/.test(u))return"L";if(/EVOLVE HOODIE|PANTS|SHORTS|TROUSERS|\bTEE\b|\bCREW\b|SHIRT|HOODIE|SWEAT/.test(u))return"M";if(/JACKET|PARKA|COAT|SHELL|BLOUSON|ANORAK/.test(u))return"L";return"S"}
+function supSz(it){return it&&SHOP_SZ[it.sz]&&(it.mode==="item"||it.mode==="cust")?it.sz:null}
+function supModeTxt(x){var z=supSz(x);return z?"売れた点数ごとに減る（"+SHOP_SZ[z]+"のショッパーを使う商品）":(SUP_MODE[x.mode]||"")}
+/* 日付ごとに、ショッパー大・中・小を使う商品が何点売れたか（返品は引く） */
+function szUseMap(txs,sm){var m={};(txs||[]).forEach(function(t){var s=sm[t.skuId];if(!s)return;var k=t.kind,q=+t.qty||0,sg=k==="sale"?1:(k==="ret_ok"||k==="ret_ng"||k==="ret_tbd")?-1:0;if(!sg||!q)return;var o=m[t.date]||(m[t.date]={L:0,M:0,S:0});o[shopSz(s)]+=sg*q});return m}
+function szUseCur(){var v=S._ver+"|"+(S.demo?1:0);if(S._szU&&S._szU.v===v)return S._szU.m;var sm={};getSkus().forEach(function(x){sm[x.id]=x});var m=szUseMap(getTx(),sm);S._szU={v:v,m:m};return m}
 function getSup(){return S.demo?(S.dSup||{}):(S.sup||{})}
 function supItems(){var m=getSup();return Object.keys(m).filter(function(k){return k.indexOf("i-")===0}).map(function(k){return Object.assign({id:k},m[k])}).sort(function(a,b){return(a.order||0)-(b.order||0)||(a.at||0)-(b.at||0)})}
 function supEvs(iid){var m=getSup();return Object.keys(m).filter(function(k){return k.indexOf("e-")===0&&m[k].item===iid}).map(function(k){return Object.assign({id:k},m[k])}).sort(function(a,b){return a.date<b.date?-1:a.date>b.date?1:(a.at||0)-(b.at||0)})}
-function supUseRaw(it,dd){dd=dd||{};var per=+it.per||1;if(it.mode==="cust")return Math.max(0,(+dd.customers||0)-(+dd.custRet||0))*per; /* エアレジは返品の会計も客数に入るので、返品の点数（custRet）を引く */if(it.mode==="wrap")return(+dd.wraps||0)*per;return 0}
-function supUseOn(it,d){return supUseRaw(it,getDays()[d])}
+function supUseRaw(it,dd,zd){dd=dd||{};var per=+it.per||1,z=supSz(it);if(z)return Math.max(0,+((zd||{})[z])||0)*per;if(it.mode==="cust")return Math.max(0,(+dd.customers||0)-(+dd.custRet||0))*per; /* エアレジは返品の会計も客数に入るので、返品の点数（custRet）を引く */if(it.mode==="wrap")return(+dd.wraps||0)*per;return 0}
+function supUseOn(it,d){return supUseRaw(it,getDays()[d],supSz(it)?szUseCur()[d]:null)}
 /* 残数（目安）の計算。ev＝その品目の記録（日付順）、days＝そのイベントの日別データ、start＝会期はじめ */
-function supCalcRaw(it,ev,days,start){
+function supCalcRaw(it,ev,days,start,zm){
+  zm=supSz(it)?(zm||{}):null;var ks=Object.keys(days);if(zm)Object.keys(zm).forEach(function(d){if(!days[d])ks.push(d)});function U(d){return supUseRaw(it,days[d],zm&&zm[d])}
   var last=null;ev.forEach(function(e){if(e.kind==="count")last=e});
   var base=last?+last.n:(+it.init||0),from=last?last.date:addDays(start,-1),fromAt=last?(last.at||0):0,add=0,use=0;
   ev.forEach(function(e){if(e.kind==="add"&&(e.date>from||(e.date===from&&(e.at||0)>fromAt)))add+=+e.n||0});
-  Object.keys(days).forEach(function(d){if(d>from)use+=supUseRaw(it,days[d])});
+  ks.forEach(function(d){if(d>from)use+=U(d)});
   var est=Math.round(base+add-use);
-  var rd=Object.keys(days).filter(function(d){return supUseRaw(it,days[d])>0}).sort().slice(-7),avg=rd.length?rd.reduce(function(a,d){return a+supUseRaw(it,days[d])},0)/rd.length:0;
+  var rd=ks.filter(function(d){return U(d)>0}).sort().slice(-7),avg=rd.length?rd.reduce(function(a,d){return a+U(d)},0)/rd.length:0;
   var al=+it.alert||0,lv=al<=0?"ok":(est<=al?"red":(est<=al*1.5?"yel":"ok")); /* 通知ライン0＝通知しない品目 */
   var gap=null;if(last){var prev=null;ev.forEach(function(e){if(e.kind==="count"&&e!==last)prev=e});var pb=prev?+prev.n:(+it.init||0),pf=prev?prev.date:addDays(start,-1),pa=prev?(prev.at||0):0,a2=0,u2=0;
     ev.forEach(function(e){if(e.kind==="add"&&(e.date>pf||(e.date===pf&&(e.at||0)>pa))&&(e.date<last.date||(e.date===last.date&&(e.at||0)<(last.at||0))))a2+=+e.n||0});
-    Object.keys(days).forEach(function(d){if(d>pf&&d<=last.date)u2+=supUseRaw(it,days[d])});if(prev||+it.init>0)gap=+last.n-Math.round(pb+a2-u2)}
-  return{est:est,last:last,avg:avg,left:avg>0?Math.floor(Math.max(0,est)/avg):null,lv:lv,gap:gap,ev:ev};
+    ks.forEach(function(d){if(d>pf&&d<=last.date)u2+=U(d)});if(prev||+it.init>0)gap=+last.n-Math.round(pb+a2-u2)}
+  var unk=!last&&!(+it.init)&&!add; /* まだ一度も数えていない・補充もない品目は、残数を出さない */
+  if(unk)lv="ok";
+  return{est:est,last:last,avg:avg,left:avg>0&&!unk?Math.floor(Math.max(0,est)/avg):null,lv:lv,gap:gap,ev:ev,unk:unk};
 }
-function supCalc(it){return supCalcRaw(it,supEvs(it.id),getDays(),S.cfg.start)}
+function supCalc(it){return supCalcRaw(it,supEvs(it.id),getDays(),S.cfg.start,supSz(it)?szUseCur():null)}
 /* 全イベントの備品（管理者用）：IDの先頭「ev~ID~」でイベントを分ける。付いていないものは最初のイベント（t8） */
 function rawEv(id){id=String(id);if(id.indexOf("~")<0)return{ev:"t8",id:id};var m=/^ev~([^~]+)~(.*)$/.exec(id);return m?{ev:m[1],id:m[2]}:null}
 function supAllEvents(){
@@ -923,16 +934,18 @@ function supAllEvents(){
   Object.keys(by).forEach(function(e){if(!by[e].items.length)delete by[e]});
   A.rawAll("days").forEach(function(r){var k=rawEv(r.id);if(k&&by[k.ev])by[k.ev].days[k.id]=r.data});
   A.rawAll("config").forEach(function(r){var k=rawEv(r.id);if(k&&k.id==="main"&&by[k.ev])by[k.ev].cfg=r.data});
+  var szEv={};Object.keys(by).forEach(function(e){if(by[e].items.some(supSz))szEv[e]={sm:{},tx:[]}});
+  if(Object.keys(szEv).length){A.rawAll("skus").forEach(function(r){var k=rawEv(r.id);if(k&&szEv[k.ev])szEv[k.ev].sm[k.id]=r.data});A.rawAll("tx").forEach(function(r){var k=rawEv(r.id);if(k&&szEv[k.ev])szEv[k.ev].tx.push(r.data)});Object.keys(szEv).forEach(function(e){by[e].zm=szUseMap(szEv[e].tx,szEv[e].sm)})}
   var names={};(evList()||[]).forEach(function(x){names[x.id]=x.name});
   return Object.keys(by).map(function(e){var b=by[e],st=(b.cfg&&b.cfg.start)||DEFAULT_CFG.start;
     b.items.sort(function(x,y){return(x.order||0)-(y.order||0)||(x.at||0)-(y.at||0)});
-    return{ev:e,name:(b.cfg&&b.cfg.name)||names[e]||e,rows:b.items.map(function(it){var ev=(b.evs[it.id]||[]).sort(function(x,y){return x.date<y.date?-1:x.date>y.date?1:(x.at||0)-(y.at||0)});return{it:it,c:supCalcRaw(it,ev,b.days,st)}})}});
+    return{ev:e,name:(b.cfg&&b.cfg.name)||names[e]||e,rows:b.items.map(function(it){var ev=(b.evs[it.id]||[]).sort(function(x,y){return x.date<y.date?-1:x.date>y.date?1:(x.at||0)-(y.at||0)});return{it:it,c:supCalcRaw(it,ev,b.days,st,b.zm)}})}});
 }
 function supAllCard(){
   var all=supAllEvents();
   var h='<details class="card" id="supall"'+(S.supAllOpen?' open':'')+'><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="font-size:16px">全店舗の備品</b><span class="muted" style="font-size:13px">すべてのイベントの残数（目安）をまとめて見ます</span></summary><div style="margin-top:10px">';
   if(!all.length)h+='<div class="muted" style="font-size:13px">備品の品目が登録されたイベントはまだありません。</div>';
-  else h+='<div class="tablewrap"><table><thead><tr><th>店舗・品目</th><th>残数（目安）</th><th>状態</th><th>あと何日分</th><th>通知ライン</th><th>最後に数えた日</th></tr></thead><tbody>'+all.map(function(g){return'<tr class="grp"><td colspan="6">'+esc(g.name)+'</td></tr>'+g.rows.map(function(r){var c=r.c,u=esc(r.it.unit||"");return'<tr><td>'+esc(r.it.name)+'</td><td class="num"><b>'+c.est+'</b>'+u+'</td><td>'+(c.lv==="red"?'<span class="pill bad">要発注</span>':c.lv==="yel"?'<span class="pill warn">少なめ</span>':'<span class="pill ok">十分</span>')+'</td><td class="num">'+(c.left!=null?'約'+c.left+'日':'—')+'</td><td class="num">'+esc(r.it.alert||0)+u+'</td><td class="num">'+(c.last?md(c.last.date):'—')+'</td></tr>'}).join("")}).join("")+'</tbody></table></div>';
+  else h+='<div class="tablewrap"><table><thead><tr><th>店舗・品目</th><th>残数（目安）</th><th>状態</th><th>あと何日分</th><th>通知ライン</th><th>最後に数えた日</th></tr></thead><tbody>'+all.map(function(g){return'<tr class="grp"><td colspan="6">'+esc(g.name)+'</td></tr>'+g.rows.map(function(r){var c=r.c,u=esc(r.it.unit||"");return'<tr><td>'+esc(r.it.name)+'</td><td class="num">'+(c.unk?'—':'<b>'+c.est+'</b>'+u)+'</td><td>'+(c.lv==="red"?'<span class="pill bad">要発注</span>':c.lv==="yel"?'<span class="pill warn">少なめ</span>':'<span class="pill ok">十分</span>')+'</td><td class="num">'+(c.left!=null?'約'+c.left+'日':'—')+'</td><td class="num">'+esc(r.it.alert||0)+u+'</td><td class="num">'+(c.last?md(c.last.date):'—')+'</td></tr>'}).join("")}).join("")+'</tbody></table></div>';
   var nt=supNotifyCfg();
   h+='<div style="margin-top:14px"><div style="font-size:13.5px;font-weight:700;margin-bottom:6px">発注担当への通知メール</div>'+
    '<label class="f"><span>送り先のメールアドレス（複数のときは「,」で区切る）</span><input type="text" id="supnto" value="'+esc(nt.to||"")+'" placeholder="例：order@ins.fm" autocomplete="off"></label>'+
@@ -949,7 +962,7 @@ async function putSup(id,data){
   try{var ref=S.db.doc("sup/"+id);if(data==null)await ref.delete();else await ref.set(data);return true}catch(e){dbErr(e);return false}
 }
 function supRid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,6)}
-function supAuto(x){return x.mode==="cust"||x.mode==="wrap"||+x.alert>0}
+function supAuto(x){return x.mode==="cust"||x.mode==="item"||x.mode==="wrap"||+x.alert>0}
 function supPill(x,c){return!(+x.alert>0)?'':c.lv==="red"?'<span class="pill bad">要発注</span>':c.lv==="yel"?'<span class="pill warn">少なめ</span>':'<span class="pill ok">十分</span>'}
 function supEditForm(x,c,ed){return'<div class="sf"><label class="f"><span>'+(ed.kind==="add"?'届いた数':'数えた残数')+'（'+mdw(S.date)+'）</span><input type="number" inputmode="numeric" id="supn" min="0" placeholder="'+(ed.kind==="add"?'例：100':'例：'+Math.max(0,c.est))+'"></label><button class="btn primary" data-act="supsave">保存</button><button class="btn" data-act="supx">やめる</button></div>'}
 function supCard(){
@@ -962,15 +975,15 @@ function supCard(){
   h+='<div class="supsum">'+(nRed?'<span class="pill bad">要発注 '+nRed+'</span>':'')+(nYel?'<span class="pill warn">少なめ '+nYel+'</span>':'')+(!nRed&&!nYel?'<span class="pill ok">発注が必要な備品はありません</span>':'')+'<span>最後に数えた日 '+(lastD?md(lastD):'まだ数えていません')+'</span></div>';
   if(S.supBulk){
     h+='<div class="supbk"><div class="muted" style="font-size:13px;line-height:1.7;margin-bottom:6px">数えた品目だけ、残数を入れてください（空欄の品目はそのまま）。'+esc(mdw(S.date))+'の記録になります。</div>';
-    h+=it.map(function(x){var c=cs[x.id];return'<label class="supbr"><span class="n"><b>'+esc(x.name)+'</b><small>目安 '+c.est+esc(x.unit||"")+'</small></span><span class="i"><input type="number" inputmode="numeric" min="0" data-supb="'+x.id+'" value="'+esc((S.supBD||{})[x.id]||"")+'" placeholder=""><small>'+esc(x.unit||"")+'</small></span></label>'}).join("");
+    h+=it.map(function(x){var c=cs[x.id];return'<label class="supbr"><span class="n"><b>'+esc(x.name)+'</b><small>'+(c.unk?'まだ数えていません':'目安 '+c.est+esc(x.unit||""))+'</small></span><span class="i"><input type="number" inputmode="numeric" min="0" data-supb="'+x.id+'" value="'+esc((S.supBD||{})[x.id]||"")+'" placeholder=""><small>'+esc(x.unit||"")+'</small></span></label>'}).join("");
     h+='<div class="row" style="margin-top:12px"><button class="btn primary" data-act="supbsave">入れた分を保存</button><button class="btn" data-act="supbx">やめる</button></div></div>';
     return h+'</div>';
   }
   if(auto.length){
     h+='<div class="supsub"><b>自動で減る備品</b><span>客数・ラッピング件数から計算</span></div><div class="supl">';
     auto.forEach(function(x){var c=cs[x.id],ed=S.supEdit&&S.supEdit.id===x.id?S.supEdit:null;
-      h+='<div class="si '+c.lv+'"><div class="sh"><div class="sn"><b>'+esc(x.name)+'</b><span>'+esc(SUP_MODE[x.mode]||"")+((x.mode==="cust"||x.mode==="wrap")&&+x.per!==1?'（1件 '+esc(x.per)+esc(x.unit||"")+'）':'')+'</span></div>'+
-        '<div class="sv"><b class="num">'+c.est+'</b><small>'+esc(x.unit||"")+'</small></div></div>'+
+      h+='<div class="si '+c.lv+'"><div class="sh"><div class="sn"><b>'+esc(x.name)+'</b><span>'+esc(supModeTxt(x))+(!supSz(x)&&(x.mode==="cust"||x.mode==="wrap")&&+x.per!==1?'（1件 '+esc(x.per)+esc(x.unit||"")+'）':'')+'</span></div>'+
+        '<div class="sv">'+(c.unk?'<b class="num muted">—</b><small>数えて入れてください</small>':'<b class="num">'+c.est+'</b><small>'+esc(x.unit||"")+'</small>')+'</div></div>'+
         '<div class="sm">'+supPill(x,c)+(c.left!=null?'<span>あと約 '+c.left+' 日分</span>':'')+(+x.alert>0?'<span>通知ライン '+esc(x.alert)+esc(x.unit||"")+'</span>':'')+
         '<span>'+(c.last?'最後に数えた日 '+md(c.last.date)+'（'+c.last.n+esc(x.unit||"")+(c.gap?'・差 '+(c.gap>0?'+':'')+c.gap:'')+'）':'まだ数えていません')+'</span></div>';
       if(can)h+=ed?supEditForm(x,c,ed):'<div class="sb"><button class="btn small" data-act="supadd" data-v="'+x.id+'">＋ 補充が届いた</button><button class="btn small" data-act="supcnt" data-v="'+x.id+'">数えた残数を入れる</button></div>';
@@ -998,14 +1011,15 @@ function vSup(){
 function supAdmin(){
   var it=supItems(),f=S.supForm||{};
   var h='<details class="card" id="supadm"'+(S.supAdmOpen?' open':'')+'><summary style="cursor:pointer;min-height:44px;display:flex;align-items:center;gap:10px;flex-wrap:wrap"><b style="font-size:16px">備品の品目</b><span class="muted" style="font-size:13px">ショッパー・ラッピング資材など（'+esc(evName())+'）</span></summary><div style="margin-top:10px">';
-  if(it.length)h+='<div class="tablewrap"><table><thead><tr><th>品目</th><th>減り方</th><th>1件あたり</th><th>通知ライン</th><th>最初の数</th><th></th></tr></thead><tbody>'+it.map(function(x){return'<tr><td>'+esc(x.name)+'（'+esc(x.unit||"")+'）</td><td style="white-space:normal;text-align:left">'+esc(SUP_MODE[x.mode]||"")+'</td><td class="num">'+esc(x.per||1)+'</td><td class="num">'+esc(x.alert||0)+'</td><td class="num">'+esc(x.init||0)+'</td><td><button class="btn small" data-act="supedit" data-v="'+x.id+'">変更</button> <button class="btn small danger" data-act="supirm" data-v="'+x.id+'">削除</button></td></tr>'}).join("")+'</tbody></table></div>';
+  if(it.length)h+='<div class="tablewrap"><table><thead><tr><th>品目</th><th>減り方</th><th>1件あたり</th><th>通知ライン</th><th>最初の数</th><th></th></tr></thead><tbody>'+it.map(function(x){return'<tr><td>'+esc(x.name)+'（'+esc(x.unit||"")+'）</td><td style="white-space:normal;text-align:left">'+esc(supModeTxt(x))+'</td><td class="num">'+esc(x.per||1)+'</td><td class="num">'+esc(x.alert||0)+'</td><td class="num">'+esc(x.init||0)+'</td><td><button class="btn small" data-act="supedit" data-v="'+x.id+'">変更</button> <button class="btn small danger" data-act="supirm" data-v="'+x.id+'">削除</button></td></tr>'}).join("")+'</tbody></table></div>';
   else h+='<div class="muted" style="font-size:13px">まだ品目がありません。</div>';
   function fi(id,lab,val,type,ph){return'<label class="f"><span>'+lab+'</span><input type="'+(type||"text")+'" id="supf_'+id+'" value="'+esc(val==null?"":val)+'" placeholder="'+(ph||"")+'"'+(type==="number"?' inputmode="numeric" min="0"':'')+'></label>'}
   h+='<div class="grid g2" style="gap:10px;margin-top:12px">'+fi("name","品目名",f.name,"text","例：ショッパー（大）")+fi("unit","単位",f.unit,"text","例：枚")+
-   '<label class="f"><span>減り方</span><select id="supf_mode">'+Object.keys(SUP_MODE).map(function(k){return'<option value="'+k+'"'+((f.mode||"cust")===k?' selected':'')+'>'+SUP_MODE[k]+'</option>'}).join("")+'</select></label>'+
+   '<label class="f"><span>減り方</span><select id="supf_mode">'+Object.keys(SUP_MODE).map(function(k){return'<option value="'+k+'"'+(((f.mode==="cust"&&SHOP_SZ[f.sz])?"item":(f.mode||"cust"))===k?' selected':'')+'>'+SUP_MODE[k]+'</option>'}).join("")+'</select></label>'+
+   '<label class="f"><span>ショッパーのサイズ（「売れた点数ごと」のとき）</span><select id="supf_sz"><option value="">—</option>'+Object.keys(SHOP_SZ).map(function(k){return'<option value="'+k+'"'+(f.sz===k?' selected':'')+'>'+SHOP_SZ[k]+'（'+(k==="L"?'アウター・ジャケット':k==="M"?'パンツ・トップス':'小物')+'）</option>'}).join("")+'</select></label>'+
    fi("per","1件あたりの数",f.per==null?1:f.per,"number","例：1（小数も可：0.7 など）")+fi("alert","通知ライン（この数以下で「要発注」）",f.alert,"number","例：50")+fi("init","会期はじめの数",f.init,"number","例：300")+'</div>'+
    '<div class="row" style="margin-top:10px"><button class="btn primary" data-act="supisave">'+(f.id?'この内容で変更':'品目を追加')+'</button>'+(f.id?'<button class="btn" data-act="supinew">やめる</button>':'')+'</div>'+
-   '<div class="muted" style="font-size:12px;line-height:1.7;margin-top:8px">ショッパーに大・小があるときは、「1件あたりの数」で割合を入れます（例：小 0.7、大 0.3）。ラッピング資材は「ラッピング1件ごとに減る」にすると、売上タブの日別の詳細に「ラッピング件数」の欄が出ます。</div>';
+   '<div class="muted" style="font-size:12px;line-height:1.7;margin-top:8px">ショッパーに大・中・小があるときは、減り方を「売れた点数ごとに減る」にして、サイズを選びます。アウター・ジャケットは大、パンツ・トップスは中、小物は小として、売れた1点につき1枚減ります（返品は戻します）。ラッピング資材は「ラッピング1件ごとに減る」にすると、売上タブの日別の詳細に「ラッピング件数」の欄が出ます。</div>';
   return h+'</div></details>';
 }
 function supWrapOn(){return supItems().some(function(x){return x.mode==="wrap"})}
@@ -1565,7 +1579,7 @@ document.addEventListener("click",function(e){
       var cur=supNotifyCfg();window.T8Data.rawSet("sup","global~notify",Object.assign({},cur,{to:to.join(", "),at:Date.now(),by:(S.who||"").trim()})).then(function(){toast(to.length?"通知の送り先を保存しました":"通知の送り先を空にしました（送りません）");logEv("備品","通知の送り先："+(to.join(", ")||"（なし）"));render.force=true;render()},dbErr)})();break;
     case"supirm":(function(){var x=getSup()[v];if(!x)return;if(S.supRm!==v){S.supRm=v;toast("もう一度「削除」を押すと、品目「"+x.name+"」を削除します（記録も見えなくなります）");return}S.supRm=null;putSup(v,null).then(function(ok){if(ok){toast("品目を削除しました");logEv("備品","品目を削除："+x.name)}})})();break;
     case"supisave":(function(){function g(k){var e=$("supf_"+k);return e?e.value.trim():""}var name=g("name");if(!name){toast("品目名を入れてください",1);return}
-      var f=S.supForm||{},old=f.id?getSup()[f.id]||{}:{},d={name:name,unit:g("unit"),mode:g("mode")||"cust",per:g("per")===""?1:+g("per"),alert:g("alert")===""?0:Math.round(+g("alert")),init:g("init")===""?0:Math.round(+g("init")),order:old.order!=null?old.order:supItems().length,at:old.at||Date.now()};
+      var f=S.supForm||{},old=f.id?getSup()[f.id]||{}:{},md0=g("mode")||"cust",sz0=g("sz");if(md0==="item"&&!SHOP_SZ[sz0]){toast("ショッパーのサイズを選んでください",1);return}var d={name:name,unit:g("unit"),mode:md0,per:g("per")===""?1:+g("per"),alert:g("alert")===""?0:Math.round(+g("alert")),init:g("init")===""?0:Math.round(+g("init")),order:old.order!=null?old.order:supItems().length,at:old.at||Date.now()};if(md0==="item")d.sz=sz0;
       var id=f.id||("i-"+supRid());putSup(id,d).then(function(ok){if(ok){toast(f.id?"品目を変更しました":"品目を追加しました");logEv("備品",(f.id?"品目を変更：":"品目を追加：")+name);S.supForm={};render.force=true;render()}})})();break;
     case"alcsv":alCsv();break;
     case"alxsave":alxOpen();break;case"alusave":alxOpen("uri");break;
@@ -1765,7 +1779,7 @@ function gateHtml(){
   return h+'</div></div>';
 }
 /* 新しい版の確認：ブラウザが古いページを覚えていても、新しい版が出たら「最新にする」を出す（5分ごと・画面に戻ったとき） */
-var APP_VER="2026-12-14a";
+var APP_VER="2026-12-23a";
 function checkUpdate(){
   if(location.protocol==="file:")return;
   fetch(location.pathname.replace(/[^\/]*$/,"")+"index.html?v="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(t){var m=/var APP_VER="([^"]+)"/.exec(t);if(m&&m[1]!==APP_VER){var u=$("upd");if(u)u.hidden=false}}).catch(function(){});
