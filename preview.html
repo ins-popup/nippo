@@ -503,7 +503,7 @@ function calc(){
   function D(d){return days[d]||(days[d]={date:d,gross:0,actual:0,refund:0,retail:0,pcsSale:0,pcsRet:0,skus:{},sold:{},moves:[],lines:0,saleLines:0,off:false})}
   tx.forEach(function(r){
     var k=KMAP[r.kind],s=sm[r.skuId];if(!k||!s)return;
-    var q=+r.qty||0,x=st[s.id],d=D(r.date);d.lines++;
+    var q=+r.qty||0,x=st[s.id],d=D(r.date);d.lines++;if(r.src==="airregi")d.air=true;
     x.stock+=k.s*q;x.net+=k.net*q;x.hold+=k.hold*q;
     if(k.k==="sale"){x.sold+=q}else if(k.k==="ret_ok"){x.retOk+=q}else if(k.k==="ret_ng"){x.retNg+=q}else if(k.k==="ret_tbd"){x.retTbd=(x.retTbd||0)+q}else{x.moves+=k.s*q}
     if(k.t==="sale"){
@@ -521,14 +521,14 @@ function calc(){
     var dd=getDays()[ds]||{},dsc=+dd.disc>0?+dd.disc:0;
     d.disc=dsc;var rx=+dd.retAmt>0?+dd.retAmt:0;d.retItem=d.refund;d.retRep=rx;if(rx>d.refund)d.refund=rx;
     var tot=Math.round(d.gross/(1+t)),ret=-Math.round(d.refund/(1+t)),dis=-Math.round((d.gross-d.actual+dsc)/(1+t));
-    d.total=tot;d.ret=ret;d.dis=dis;d.net=tot+ret+dis;d.tax=Math.round(d.net*t);d.sum=d.net+d.tax;
+    d.total=tot;d.ret=ret;d.dis=dis;d.net=tot+ret+dis;/* 消費税の端数：エアレジの日は切り捨て（レジと同じ）、Square などは四捨五入のまま。1e-6 は小数の計算誤差よけ */d.tax=d.air?Math.floor(d.net*t+1e-6):Math.round(d.net*t);d.sum=d.net+d.tax;
     d.pcsNet=d.pcsSale-d.pcsRet;d.skuCnt=Object.keys(d.skus).filter(function(k){return d.skus[k]>0}).length;
     d.inRange=!!inRange[ds];
     if(d.inRange){idx++;cum+=d.net;d.cum=cum;d.ratio=dayB?d.net/dayB:null;d.cumRatio=dayB?cum/(dayB*idx):null;d.idx=idx}
     d.cust=kanOn()&&krN(dd,"kr15")!=null?krN(dd,"kr15"):(dd.customers!=null&&dd.customers!==""?+dd.customers:null);
     d.unit=d.cust?d.sum/d.cust:null;d.rep=kanOn()&&krSum(dd)!=null?krSum(dd):(dd.reportTotal!=null&&dd.reportTotal!==""?+dd.reportTotal:null);
     d.diff=d.rep!=null?d.sum-d.rep:null;
-    d.actualNet=d.actual-d.refund-dsc;
+    d.actualNet=d.actual-d.refund-dsc;if(d.air&&Math.abs(d.actualNet-d.sum)<=Math.max(1,d.pcsSale+d.pcsRet))d.actualNet=d.sum;
     rows.push(d);days[ds]=d;
   });
   var v={days:days,rows:rows,st:st,sm:sm,dayB:dayB,n:n};
@@ -1782,7 +1782,7 @@ function gateHtml(){
   return h+'</div></div>';
 }
 /* 新しい版の確認：ブラウザが古いページを覚えていても、新しい版が出たら「最新にする」を出す（5分ごと・画面に戻ったとき） */
-var APP_VER="2026-12-21p";
+var APP_VER="2026-12-24p";
 function checkUpdate(){
   if(location.protocol==="file:")return;
   fetch(location.pathname.replace(/[^\/]*$/,"")+"index.html?v="+Date.now(),{cache:"no-store"}).then(function(r){return r.ok?r.text():""}).then(function(t){var m=/var APP_VER="([^"]+)"/.exec(t);if(m&&m[1]!==APP_VER){var u=$("upd");if(u)u.hidden=false}}).catch(function(){});
